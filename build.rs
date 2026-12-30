@@ -8,7 +8,7 @@ fn main() {
             .cpp(true)
             .flag("-std=c++11")
             // No -stdlib=libc++ for Windows GNU
-            .static_crt(true)
+            .static_crt(false) // Use dynamic runtime to match ort_sys
             .file("src/esaxx.cpp")
             .include("src")
             .compile("esaxx");
@@ -21,7 +21,7 @@ fn main() {
         let mut build = cc::Build::new();
         build
             .cpp(true)
-            .static_crt(true)
+            .static_crt(false) // Use dynamic runtime to match ort_sys
             .file("src/esaxx.cpp")
             .include("src");
 
@@ -41,7 +41,7 @@ fn main() {
             .cpp(true)
             .flag("-std=c++11")
             .flag("-stdlib=libc++")
-            .static_crt(true)
+            .static_crt(false) // Use dynamic runtime to match ort_sys
             .file("src/esaxx.cpp")
             .include("src")
             .compile("esaxx");
@@ -54,7 +54,7 @@ fn main() {
         .cpp(true)
         .flag("-std=c++11")
         // No -stdlib=libc++ for other platforms
-        .static_crt(true)
+        .static_crt(false) // Use dynamic runtime to match ort_sys
         .file("src/esaxx.cpp")
         .include("src")
         .compile("esaxx");
