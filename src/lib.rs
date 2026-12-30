@@ -36,6 +36,7 @@
 //! assert_eq!(iter.next(), None);
 //! ```
 
+use std::borrow::Cow;
 use std::convert::TryInto;
 mod esa;
 mod sais;
@@ -93,11 +94,15 @@ fn esaxx(
 
 pub struct SuffixIterator<'a, T> {
     i: usize,
-    suffix: &'a Suffix<T>,
+    suffix: &'a Suffix<'a, T>,
 }
 
-pub struct Suffix<T> {
-    chars: Vec<char>,
+/// Suffix array over `chars`. `chars` is borrowed when built with
+/// [`suffix_chars`] / [`suffix_chars_rs`] (zero-copy) and owned when built
+/// with [`suffix`] / [`suffix_rs`] / [`suffix_chars_owned`] /
+/// [`suffix_chars_rs_owned`].
+pub struct Suffix<'a, T> {
+    chars: Cow<'a, [char]>,
     sa: Vec<T>,
     l: Vec<T>,
     r: Vec<T>,
@@ -122,8 +127,12 @@ pub struct Suffix<T> {
 /// assert_eq!(iter.next(), Some((&chars[..0], 11))); // ''
 /// assert_eq!(iter.next(), None);
 /// ```
-pub fn suffix_rs(string: &str) -> Result<Suffix<usize>, SuffixError> {
+pub fn suffix_rs(string: &str) -> Result<Suffix<'_, usize>, SuffixError> {
     let chars: Vec<_> = string.chars().collect();
+    suffix_rs_from_chars(Cow::Owned(chars))
+}
+
+fn suffix_rs_from_chars<'a>(chars: Cow<'a, [char]>) -> Result<Suffix<'a, usize>, SuffixError> {
     let n = chars.len();
     let mut sa = vec![0; n];
     let mut l = vec![0; n];
@@ -148,6 +157,36 @@ pub fn suffix_rs(string: &str) -> Result<Suffix<usize>, SuffixError> {
     })
 }
 
+/// Creates the suffix array from an existing char slice, without copying
+/// it (Rust version). The returned [`Suffix`] borrows `chars`, so `chars`
+/// must outlive it. See [`suffix_chars_owned`] to move a `Vec<char>` in
+/// instead of borrowing a slice.
+///
+/// ```rust
+/// let chars: Vec<char> = "abracadabra".chars().collect();
+/// let suffix = esaxx_rs::suffix_chars_rs(&chars).unwrap();
+/// // Zero-copy: the suffix array views the very same slice.
+/// assert!(std::ptr::eq(suffix.chars(), &chars[..]));
+/// assert_eq!(suffix.iter().next(), Some((&chars[..4], 2))); // abra
+/// ```
+pub fn suffix_chars_rs<'a>(chars: &'a [char]) -> Result<Suffix<'a, usize>, SuffixError> {
+    suffix_rs_from_chars(Cow::Borrowed(chars))
+}
+
+/// Creates the suffix array from an owned `Vec<char>`, moving it into the
+/// returned [`Suffix`] without copying its elements (Rust version).
+///
+/// ```rust
+/// let chars: Vec<char> = "abracadabra".chars().collect();
+/// let expected: Vec<char> = chars.clone();
+/// let suffix = esaxx_rs::suffix_chars_rs_owned(chars).unwrap();
+/// assert_eq!(suffix.chars(), &expected[..]);
+/// assert_eq!(suffix.iter().next(), Some((&expected[..4], 2))); // abra
+/// ```
+pub fn suffix_chars_rs_owned(chars: Vec<char>) -> Result<Suffix<'static, usize>, SuffixError> {
+    suffix_rs_from_chars(Cow::Owned(chars))
+}
+
 /// Creates the suffix array and provides an iterator over its items (c++ unsafe version)
 ///
 /// Gives you an iterator over the suffixes of the input array and their count within
@@ -165,8 +204,13 @@ pub fn suffix_rs(string: &str) -> Result<Suffix<usize>, SuffixError> {
 /// assert_eq!(iter.next(), None);
 /// ```
 #[cfg(feature = "cpp")]
-pub fn suffix(string: &str) -> Result<Suffix<i32>, SuffixError> {
+pub fn suffix(string: &str) -> Result<Suffix<'_, i32>, SuffixError> {
     let chars: Vec<_> = string.chars().collect();
+    suffix_from_chars(Cow::Owned(chars))
+}
+
+#[cfg(feature = "cpp")]
+fn suffix_from_chars<'a>(chars: Cow<'a, [char]>) -> Result<Suffix<'a, i32>, SuffixError> {
     let n = chars.len();
     let mut sa = vec![0; n];
     let mut l = vec![0; n];
@@ -193,9 +237,54 @@ pub fn suffix(string: &str) -> Result<Suffix<i32>, SuffixError> {
     })
 }
 
-impl<T> Suffix<T> {
+/// Creates the suffix array from an existing char slice, without copying
+/// it (c++ version). The returned [`Suffix`] borrows `chars`, so `chars`
+/// must outlive it. See [`suffix_chars_owned`] to move a `Vec<char>` in
+/// instead of borrowing a slice.
+///
+/// ```rust
+/// #[cfg(feature="cpp")]
+/// {
+/// let chars: Vec<char> = "abracadabra".chars().collect();
+/// let suffix = esaxx_rs::suffix_chars(&chars).unwrap();
+/// // Zero-copy: the suffix array views the very same slice.
+/// assert!(std::ptr::eq(suffix.chars(), &chars[..]));
+/// assert_eq!(suffix.iter().next(), Some((&chars[..4], 2))); // abra
+/// }
+/// ```
+#[cfg(feature = "cpp")]
+pub fn suffix_chars<'a>(chars: &'a [char]) -> Result<Suffix<'a, i32>, SuffixError> {
+    suffix_from_chars(Cow::Borrowed(chars))
+}
+
+/// Creates the suffix array from an owned `Vec<char>`, moving it into the
+/// returned [`Suffix`] without copying its elements (c++ version).
+///
+/// ```rust
+/// #[cfg(feature="cpp")]
+/// {
+/// let chars: Vec<char> = "abracadabra".chars().collect();
+/// let expected: Vec<char> = chars.clone();
+/// let suffix = esaxx_rs::suffix_chars_owned(chars).unwrap();
+/// assert_eq!(suffix.chars(), &expected[..]);
+/// assert_eq!(suffix.iter().next(), Some((&expected[..4], 2))); // abra
+/// }
+/// ```
+#[cfg(feature = "cpp")]
+pub fn suffix_chars_owned(chars: Vec<char>) -> Result<Suffix<'static, i32>, SuffixError> {
+    suffix_from_chars(Cow::Owned(chars))
+}
+
+impl<'a, T> Suffix<'a, T> {
     pub fn iter(&self) -> SuffixIterator<'_, T> {
         SuffixIterator { i: 0, suffix: self }
+    }
+
+    /// The characters this suffix array was built over. For suffixes built
+    /// with [`suffix_chars`] / [`suffix_chars_rs`] this is the caller's
+    /// original slice (zero-copy).
+    pub fn chars(&self) -> &[char] {
+        &self.chars
     }
 }
 
@@ -321,6 +410,38 @@ mod cpp_tests {
         assert_eq!(iter.next(), Some((&chars[..0], 11))); // ''
         assert_eq!(iter.next(), None);
     }
+
+    #[test]
+    fn test_suffix_chars_borrowed() {
+        let chars: Vec<char> = "abracadabra".chars().collect();
+        let suffix = suffix_chars(&chars).unwrap();
+        // Zero-copy: same underlying slice, not a clone.
+        assert!(std::ptr::eq(suffix.chars(), &chars[..]));
+        assert_eq!(suffix.node_num, 5);
+        let mut iter = suffix.iter();
+        assert_eq!(iter.next(), Some((&chars[..4], 2))); // abra
+        assert_eq!(iter.next(), Some((&chars[..1], 5))); // a
+        assert_eq!(iter.next(), Some((&chars[1..4], 2))); // bra
+        assert_eq!(iter.next(), Some((&chars[2..4], 2))); // ra
+        assert_eq!(iter.next(), Some((&chars[..0], 11))); // ''
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn test_suffix_chars_owned() {
+        let chars: Vec<char> = "abracadabra".chars().collect();
+        let expected = chars.clone();
+        let suffix = suffix_chars_owned(chars).unwrap();
+        assert_eq!(suffix.chars(), &expected[..]);
+        assert_eq!(suffix.node_num, 5);
+        let mut iter = suffix.iter();
+        assert_eq!(iter.next(), Some((&expected[..4], 2))); // abra
+        assert_eq!(iter.next(), Some((&expected[..1], 5))); // a
+        assert_eq!(iter.next(), Some((&expected[1..4], 2))); // bra
+        assert_eq!(iter.next(), Some((&expected[2..4], 2))); // ra
+        assert_eq!(iter.next(), Some((&expected[..0], 11))); // ''
+        assert_eq!(iter.next(), None);
+    }
 }
 
 #[cfg(test)]
@@ -387,6 +508,38 @@ mod rs_tests {
         assert_eq!(iter.next(), Some((&chars[1..4], 2))); // bra
         assert_eq!(iter.next(), Some((&chars[2..4], 2))); // ra
         assert_eq!(iter.next(), Some((&chars[..0], 11))); // ''
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn test_suffix_chars_rs_borrowed() {
+        let chars: Vec<char> = "abracadabra".chars().collect();
+        let suffix = suffix_chars_rs(&chars).unwrap();
+        // Zero-copy: same underlying slice, not a clone.
+        assert!(std::ptr::eq(suffix.chars(), &chars[..]));
+        assert_eq!(suffix.node_num, 5);
+        let mut iter = suffix.iter();
+        assert_eq!(iter.next(), Some((&chars[..4], 2))); // abra
+        assert_eq!(iter.next(), Some((&chars[..1], 5))); // a
+        assert_eq!(iter.next(), Some((&chars[1..4], 2))); // bra
+        assert_eq!(iter.next(), Some((&chars[2..4], 2))); // ra
+        assert_eq!(iter.next(), Some((&chars[..0], 11))); // ''
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn test_suffix_chars_rs_owned() {
+        let chars: Vec<char> = "abracadabra".chars().collect();
+        let expected = chars.clone();
+        let suffix = suffix_chars_rs_owned(chars).unwrap();
+        assert_eq!(suffix.chars(), &expected[..]);
+        assert_eq!(suffix.node_num, 5);
+        let mut iter = suffix.iter();
+        assert_eq!(iter.next(), Some((&expected[..4], 2))); // abra
+        assert_eq!(iter.next(), Some((&expected[..1], 5))); // a
+        assert_eq!(iter.next(), Some((&expected[1..4], 2))); // bra
+        assert_eq!(iter.next(), Some((&expected[2..4], 2))); // ra
+        assert_eq!(iter.next(), Some((&expected[..0], 11))); // ''
         assert_eq!(iter.next(), None);
     }
 
