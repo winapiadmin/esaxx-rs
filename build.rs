@@ -1,63 +1,31 @@
 #[cfg(feature = "cpp")]
 fn main() {
+    // Dispatch on TARGET (not cfg!(target_os)), so cross-compilation works:
+    // the cfg!s in a build script describe the host, not the target.
     let target = std::env::var("TARGET").unwrap_or_default();
 
-    // For Windows GNU targets
-    if target.contains("windows-gnu") {
-        cc::Build::new()
-            .cpp(true)
-            .flag("-std=c++11")
-            // No -stdlib=libc++ for Windows GNU
-            .static_crt(false) // Use dynamic runtime to match ort_sys
-            .file("src/esaxx.cpp")
-            .include("src")
-            .compile("esaxx");
+    let mut build = cc::Build::new();
+    build.cpp(true).file("src/esaxx.cpp").include("src");
+    // Deliberately no `.static_crt(..)` call (upstream PRs #21/#19):
+    // cc then follows Cargo's `crt-static` feature for the target, which
+    // is dynamic (`/MD`) unless `-C target-feature=+crt-static` is set.
 
-        return;
-    }
-
-    // For Windows MSVC targets
     if target.contains("windows-msvc") {
-        let mut build = cc::Build::new();
-        build
-            .cpp(true)
-            .static_crt(false) // Use dynamic runtime to match ort_sys
-            .file("src/esaxx.cpp")
-            .include("src");
-
-        // Enable exceptions for MSVC builds
-        // MSVC-style flags
+        // MSVC/clang-cl: `-std=c++11` is a GCC flag and only earns a
+        // D9002 "ignoring unknown option" warning (upstream PR #12).
         build.flag("/EHsc");
-
-        // Also try GCC-style flags as fallback for clang-cl
+        // Fallback for clang-cl (upstream PR #16).
         build.flag_if_supported("-fexceptions");
-        build.compile("esaxx");
-        return;
+    } else {
+        build.flag("-std=c++11");
+        if target.contains("apple") {
+            build.flag("-stdlib=libc++");
+        }
+        // Windows GNU and other targets get neither `-stdlib=libc++`
+        // nor any MSVC-only flags (upstream PR #16).
     }
 
-    // For macOS targets
-    if target.contains("apple") {
-        cc::Build::new()
-            .cpp(true)
-            .flag("-std=c++11")
-            .flag("-stdlib=libc++")
-            .static_crt(false) // Use dynamic runtime to match ort_sys
-            .file("src/esaxx.cpp")
-            .include("src")
-            .compile("esaxx");
-
-        return;
-    }
-
-    // For other targets (Linux, etc.)
-    cc::Build::new()
-        .cpp(true)
-        .flag("-std=c++11")
-        // No -stdlib=libc++ for other platforms
-        .static_crt(false) // Use dynamic runtime to match ort_sys
-        .file("src/esaxx.cpp")
-        .include("src")
-        .compile("esaxx");
+    build.compile("esaxx");
 }
 
 #[cfg(not(feature = "cpp"))]
