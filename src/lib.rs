@@ -36,7 +36,6 @@
 //! assert_eq!(iter.next(), None);
 //! ```
 
-use std::borrow::Cow;
 use std::convert::TryInto;
 mod esa;
 mod sais;
@@ -92,17 +91,18 @@ fn esaxx(
     Ok(())
 }
 
-pub struct SuffixIterator<'a, T> {
+pub struct SuffixIterator<'a, T, C = Vec<char>> {
     i: usize,
-    suffix: &'a Suffix<'a, T>,
+    suffix: &'a Suffix<T, C>,
 }
 
-/// Suffix array over `chars`. `chars` is borrowed when built with
-/// [`suffix_chars`] / [`suffix_chars_rs`] (zero-copy) and owned when built
-/// with [`suffix`] / [`suffix_rs`] / [`suffix_chars_owned`] /
-/// [`suffix_chars_rs_owned`].
-pub struct Suffix<'a, T> {
-    chars: Cow<'a, [char]>,
+/// Suffix array over `chars`. `C` is the storage for `chars` and defaults
+/// to `Vec<char>` (owned), which keeps the historical `Suffix<T>` spelling
+/// working: `Suffix<i32>` and `Suffix<usize>` are unchanged. Built with
+/// `suffix_chars` / [`suffix_chars_rs`], `C` is `&'a [char]` instead —
+/// the caller's slice is borrowed, zero-copy.
+pub struct Suffix<T, C = Vec<char>> {
+    chars: C,
     sa: Vec<T>,
     l: Vec<T>,
     r: Vec<T>,
@@ -111,7 +111,7 @@ pub struct Suffix<'a, T> {
 }
 
 /// Creates the suffix array and provides an iterator over its items (Rust version)
-/// See [suffix](fn.suffix.html)
+/// See `suffix`
 ///
 /// Gives you an iterator over the suffixes of the input array and their count within
 /// the input string.
@@ -127,20 +127,20 @@ pub struct Suffix<'a, T> {
 /// assert_eq!(iter.next(), Some((&chars[..0], 11))); // ''
 /// assert_eq!(iter.next(), None);
 /// ```
-pub fn suffix_rs(string: &str) -> Result<Suffix<'_, usize>, SuffixError> {
+pub fn suffix_rs(string: &str) -> Result<Suffix<usize>, SuffixError> {
     let chars: Vec<_> = string.chars().collect();
-    suffix_rs_from_chars(Cow::Owned(chars))
+    suffix_rs_from_chars(chars)
 }
 
-fn suffix_rs_from_chars<'a>(chars: Cow<'a, [char]>) -> Result<Suffix<'a, usize>, SuffixError> {
-    let n = chars.len();
+fn suffix_rs_from_chars<C: AsRef<[char]>>(chars: C) -> Result<Suffix<usize, C>, SuffixError> {
+    let n = chars.as_ref().len();
     let mut sa = vec![0; n];
     let mut l = vec![0; n];
     let mut r = vec![0; n];
     let mut d = vec![0; n];
     let alphabet_size = 0x110000; // All UCS4 range.
     let node_num = esaxx_rs(
-        &chars.iter().map(|c| *c as u32).collect::<Vec<_>>(),
+        &chars.as_ref().iter().map(|c| *c as u32).collect::<Vec<_>>(),
         &mut sa,
         &mut l,
         &mut r,
@@ -159,7 +159,7 @@ fn suffix_rs_from_chars<'a>(chars: Cow<'a, [char]>) -> Result<Suffix<'a, usize>,
 
 /// Creates the suffix array from an existing char slice, without copying
 /// it (Rust version). The returned [`Suffix`] borrows `chars`, so `chars`
-/// must outlive it. See [`suffix_chars_owned`] to move a `Vec<char>` in
+/// must outlive it. See [`suffix_chars_rs_owned`] to move a `Vec<char>` in
 /// instead of borrowing a slice.
 ///
 /// ```rust
@@ -169,8 +169,8 @@ fn suffix_rs_from_chars<'a>(chars: Cow<'a, [char]>) -> Result<Suffix<'a, usize>,
 /// assert!(std::ptr::eq(suffix.chars(), &chars[..]));
 /// assert_eq!(suffix.iter().next(), Some((&chars[..4], 2))); // abra
 /// ```
-pub fn suffix_chars_rs<'a>(chars: &'a [char]) -> Result<Suffix<'a, usize>, SuffixError> {
-    suffix_rs_from_chars(Cow::Borrowed(chars))
+pub fn suffix_chars_rs<'a>(chars: &'a [char]) -> Result<Suffix<usize, &'a [char]>, SuffixError> {
+    suffix_rs_from_chars(chars)
 }
 
 /// Creates the suffix array from an owned `Vec<char>`, moving it into the
@@ -183,8 +183,8 @@ pub fn suffix_chars_rs<'a>(chars: &'a [char]) -> Result<Suffix<'a, usize>, Suffi
 /// assert_eq!(suffix.chars(), &expected[..]);
 /// assert_eq!(suffix.iter().next(), Some((&expected[..4], 2))); // abra
 /// ```
-pub fn suffix_chars_rs_owned(chars: Vec<char>) -> Result<Suffix<'static, usize>, SuffixError> {
-    suffix_rs_from_chars(Cow::Owned(chars))
+pub fn suffix_chars_rs_owned(chars: Vec<char>) -> Result<Suffix<usize>, SuffixError> {
+    suffix_rs_from_chars(chars)
 }
 
 /// Creates the suffix array and provides an iterator over its items (c++ unsafe version)
@@ -204,14 +204,14 @@ pub fn suffix_chars_rs_owned(chars: Vec<char>) -> Result<Suffix<'static, usize>,
 /// assert_eq!(iter.next(), None);
 /// ```
 #[cfg(feature = "cpp")]
-pub fn suffix(string: &str) -> Result<Suffix<'_, i32>, SuffixError> {
+pub fn suffix(string: &str) -> Result<Suffix<i32>, SuffixError> {
     let chars: Vec<_> = string.chars().collect();
-    suffix_from_chars(Cow::Owned(chars))
+    suffix_from_chars(chars)
 }
 
 #[cfg(feature = "cpp")]
-fn suffix_from_chars<'a>(chars: Cow<'a, [char]>) -> Result<Suffix<'a, i32>, SuffixError> {
-    let n = chars.len();
+fn suffix_from_chars<C: AsRef<[char]>>(chars: C) -> Result<Suffix<i32, C>, SuffixError> {
+    let n = chars.as_ref().len();
     let mut sa = vec![0; n];
     let mut l = vec![0; n];
     let mut r = vec![0; n];
@@ -219,7 +219,7 @@ fn suffix_from_chars<'a>(chars: Cow<'a, [char]>) -> Result<Suffix<'a, i32>, Suff
     let mut node_num = 0;
     let alphabet_size = 0x110000; // All UCS4 range.
     esaxx(
-        &chars,
+        chars.as_ref(),
         &mut sa,
         &mut l,
         &mut r,
@@ -253,8 +253,8 @@ fn suffix_from_chars<'a>(chars: Cow<'a, [char]>) -> Result<Suffix<'a, i32>, Suff
 /// }
 /// ```
 #[cfg(feature = "cpp")]
-pub fn suffix_chars<'a>(chars: &'a [char]) -> Result<Suffix<'a, i32>, SuffixError> {
-    suffix_from_chars(Cow::Borrowed(chars))
+pub fn suffix_chars<'a>(chars: &'a [char]) -> Result<Suffix<i32, &'a [char]>, SuffixError> {
+    suffix_from_chars(chars)
 }
 
 /// Creates the suffix array from an owned `Vec<char>`, moving it into the
@@ -271,24 +271,24 @@ pub fn suffix_chars<'a>(chars: &'a [char]) -> Result<Suffix<'a, i32>, SuffixErro
 /// }
 /// ```
 #[cfg(feature = "cpp")]
-pub fn suffix_chars_owned(chars: Vec<char>) -> Result<Suffix<'static, i32>, SuffixError> {
-    suffix_from_chars(Cow::Owned(chars))
+pub fn suffix_chars_owned(chars: Vec<char>) -> Result<Suffix<i32>, SuffixError> {
+    suffix_from_chars(chars)
 }
 
-impl<'a, T> Suffix<'a, T> {
-    pub fn iter(&self) -> SuffixIterator<'_, T> {
+impl<T, C: AsRef<[char]>> Suffix<T, C> {
+    pub fn iter(&self) -> SuffixIterator<'_, T, C> {
         SuffixIterator { i: 0, suffix: self }
     }
 
     /// The characters this suffix array was built over. For suffixes built
-    /// with [`suffix_chars`] / [`suffix_chars_rs`] this is the caller's
+    /// with `suffix_chars` / [`suffix_chars_rs`] this is the caller's
     /// original slice (zero-copy).
     pub fn chars(&self) -> &[char] {
-        &self.chars
+        self.chars.as_ref()
     }
 }
 
-impl<'a> Iterator for SuffixIterator<'a, i32> {
+impl<'a, C: AsRef<[char]>> Iterator for SuffixIterator<'a, i32, C> {
     type Item = (&'a [char], u32);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -303,12 +303,12 @@ impl<'a> Iterator for SuffixIterator<'a, i32> {
                 .try_into()
                 .ok()?;
             self.i += 1;
-            Some((&self.suffix.chars[offset..offset + len], freq))
+            Some((&self.suffix.chars.as_ref()[offset..offset + len], freq))
         }
     }
 }
 
-impl<'a> Iterator for SuffixIterator<'a, usize> {
+impl<'a, C: AsRef<[char]>> Iterator for SuffixIterator<'a, usize, C> {
     type Item = (&'a [char], u32);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -323,7 +323,7 @@ impl<'a> Iterator for SuffixIterator<'a, usize> {
                 .try_into()
                 .unwrap();
             self.i += 1;
-            Some((&self.suffix.chars[offset..offset + len], freq))
+            Some((&self.suffix.chars.as_ref()[offset..offset + len], freq))
         }
     }
 }
@@ -428,6 +428,20 @@ mod cpp_tests {
     }
 
     #[test]
+    fn test_api_compat_cpp() {
+        // Pre-existing public API spellings must keep compiling unchanged.
+        let by_name: Suffix<i32> = suffix("abracadabra").unwrap();
+        let owned: Suffix<i32> = suffix_chars_owned("abracadabra".chars().collect()).unwrap();
+        let chars: Vec<char> = "abracadabra".chars().collect();
+        let borrowed: Suffix<i32, &[char]> = suffix_chars(&chars).unwrap();
+        let it: SuffixIterator<'_, i32> = by_name.iter();
+        let old_fn: fn(&str) -> Result<Suffix<i32>, SuffixError> = suffix;
+        assert_eq!(old_fn("abracadabra").unwrap().iter().count(), it.count());
+        assert_eq!(owned.iter().count(), 5);
+        assert_eq!(borrowed.iter().count(), 5);
+    }
+
+    #[test]
     fn test_suffix_chars_owned() {
         let chars: Vec<char> = "abracadabra".chars().collect();
         let expected = chars.clone();
@@ -525,6 +539,20 @@ mod rs_tests {
         assert_eq!(iter.next(), Some((&chars[2..4], 2))); // ra
         assert_eq!(iter.next(), Some((&chars[..0], 11))); // ''
         assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn test_api_compat_rs() {
+        // Pre-existing public API spellings must keep compiling unchanged.
+        let by_name: Suffix<usize> = suffix_rs("abracadabra").unwrap();
+        let owned: Suffix<usize> = suffix_chars_rs_owned("abracadabra".chars().collect()).unwrap();
+        let chars: Vec<char> = "abracadabra".chars().collect();
+        let borrowed: Suffix<usize, &[char]> = suffix_chars_rs(&chars).unwrap();
+        let it: SuffixIterator<'_, usize> = by_name.iter();
+        let old_fn: fn(&str) -> Result<Suffix<usize>, SuffixError> = suffix_rs;
+        assert_eq!(old_fn("abracadabra").unwrap().iter().count(), it.count());
+        assert_eq!(owned.iter().count(), 5);
+        assert_eq!(borrowed.iter().count(), 5);
     }
 
     #[test]
